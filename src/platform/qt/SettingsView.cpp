@@ -68,6 +68,9 @@ SettingsView::SettingsView(ConfigController* controller, InputController* inputC
 	m_ui.cgbSgbModel->setCurrentIndex(m_ui.gbModel->findData(GB_MODEL_CGB));
 #endif
 
+	m_ui.windowOpacitySlider->setRange(m_ui.windowOpacity->minimum(), m_ui.windowOpacity->maximum());
+	connect(m_ui.windowOpacitySlider, &QSlider::valueChanged, m_ui.windowOpacity, &QSpinBox::setValue);
+	connect(m_ui.windowOpacity, qOverload<int>(&QSpinBox::valueChanged), m_ui.windowOpacitySlider, &QSlider::setValue);
 	reloadConfig();
 
 	connect(m_ui.autorunScripts, &QAbstractButton::pressed, this, &SettingsView::openAutorunScripts);
@@ -503,6 +506,7 @@ void SettingsView::updateConfig() {
 	saveSetting("lockAspectRatio", m_ui.lockAspectRatio);
 	saveSetting("lockIntegerScaling", m_ui.lockIntegerScaling);
 	saveSetting("interframeBlending", m_ui.interframeBlending);
+	saveSetting("windowOpacity", m_ui.windowOpacity);
 	saveSetting("showOSD", m_ui.showOSD);
 	saveSetting("showFrameCounter", m_ui.showFrameCounter);
 	saveSetting("showResetInfo", m_ui.showResetInfo);
@@ -727,6 +731,7 @@ void SettingsView::reloadConfig() {
 	loadSetting("lockAspectRatio", m_ui.lockAspectRatio);
 	loadSetting("lockIntegerScaling", m_ui.lockIntegerScaling);
 	loadSetting("interframeBlending", m_ui.interframeBlending);
+	loadSetting("windowOpacity", m_ui.windowOpacity);
 	loadSetting("showOSD", m_ui.showOSD, true);
 	loadSetting("showFrameCounter", m_ui.showFrameCounter);
 	loadSetting("showResetInfo", m_ui.showResetInfo);

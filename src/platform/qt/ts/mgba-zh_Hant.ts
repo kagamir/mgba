@@ -5211,6 +5211,11 @@ Download size: %3</source>
         <translation>顯示驅動:</translation>
     </message>
     <message>
+        <location filename="../SettingsView.ui" line="508"/>
+        <source>Window opacity:</source>
+        <translation>視窗不透明度:</translation>
+    </message>
+    <message>
         <location filename="../SettingsView.ui" line="445"/>
         <source>Frameskip:</source>
         <translation>跳過畫格:</translation>

@@ -1932,6 +1932,12 @@ void Window::setupMenu(QMenuBar* menubar) {
 }
 
 void Window::setupOptions() {
+	ConfigOption* windowOpacity = m_config->addOption("windowOpacity");
+	windowOpacity->connect([this](const QVariant& value) {
+		setWindowOpacity(qBound(10, value.toInt(), 100) / 100.0);
+	}, this);
+	m_config->updateOption("windowOpacity");
+
 	ConfigOption* videoSync = m_config->addOption("videoSync");
 	videoSync->connect([this](const QVariant&) {
 		reloadConfig();

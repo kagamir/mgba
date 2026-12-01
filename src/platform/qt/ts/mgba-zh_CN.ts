@@ -5306,6 +5306,11 @@ If it is set to OpenGL and you still see this, your graphics card or drivers may
         <translation>显示驱动程序:</translation>
     </message>
     <message>
+        <location filename="../SettingsView.ui" line="508"/>
+        <source>Window opacity:</source>
+        <translation>窗口不透明度:</translation>
+    </message>
+    <message>
         <location filename="../SettingsView.ui" line="445"/>
         <source>Frameskip:</source>
         <translation>跳帧:</translation>
