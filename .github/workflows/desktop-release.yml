@@ -56,7 +56,7 @@ jobs:
           cp -R res/licenses res/shaders res/scripts "$res/"
           macdeployqt "$app" -always-overwrite -codesign=-
           test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/mGBA"
+          lipo "$app/Contents/MacOS/mGBA" -verify_arch arm64
           while IFS= read -r -d '' binary; do
             if [[ $(file -b "$binary") == *Mach-O* ]]; then
               otool -arch arm64 -L "$binary" | awk '
@@ -74,6 +74,19 @@ jobs:
           ditto -x -k "$out" "$unpack"
           env -u QT_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
             "$unpack/mGBA.app/Contents/MacOS/mGBA" --version
+          cp cinema/gba/obj/2d-wrap/test.gba "$unpack/test.gba"
+          env -u QT_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
+            python3 - "$unpack/mGBA.app/Contents/MacOS/mGBA" "$unpack/test.gba" <<'PYTEST'
+          import subprocess, sys
+          proc = subprocess.Popen(sys.argv[1:])
+          try:
+              status = proc.wait(timeout=6)
+          except subprocess.TimeoutExpired:
+              proc.terminate()
+              proc.wait(timeout=10)
+          else:
+              sys.exit(f"mGBA quit during ROM startup with exit code {status}")
+          PYTEST
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-arm64
@@ -94,6 +107,10 @@ jobs:
             git tag "$RELEASE_TAG"
           fi
           test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+      - name: Install desktop runtime for the AppImage smoke test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends xvfb xauth libegl1 libgl1 libegl-mesa0 libgl1-mesa-dri libxkbcommon-x11-0 libxcb-cursor0 libwayland-client0
       - name: Build and test the x86-64 AppImage
         shell: bash
         env:
@@ -150,8 +167,24 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  test-windows:
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - name: Start the packaged Windows executable
+        shell: pwsh
+        run: |
+          Expand-Archive -Path (Get-Item *.zip) -DestinationPath unpacked
+          $app = Resolve-Path unpacked/mGBA/mGBA.exe
+          $process = Start-Process -FilePath $app -ArgumentList '--version' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "mGBA exited with code $($process.ExitCode)" }
+
   publish:
-    needs: [macos, linux, windows]
+    needs: [macos, linux, test-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
