@@ -1,0 +1,29 @@
+name: Check displayed macOS game pixels
+on:
+  push:
+    branches: [diagnostics/macos-game-picture]
+permissions:
+  contents: read
+jobs:
+  test-release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract released macOS application
+        run: |
+          curl --fail --location --silent --show-error --retry 2 \
+            'https://github.com/kagamir/mgba/releases/download/0.11.0-opacity.2/mGBA-0.11.0-opacity.2-macOS-arm64.zip' -o "$RUNNER_TEMP/mgba.zip"
+          echo "689d0eab3baa8411b0d075291178bbabcde1e757cbc6f3137d27baa36ec88425  $RUNNER_TEMP/mgba.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/mgba.zip" "$RUNNER_TEMP/published"
+      - name: Check displayed sprite at full and half opacity
+        run: |
+          python3 tools/test-macos-picture/run-pixels.py "$RUNNER_TEMP/published/mGBA.app" \
+            cinema/gba/obj/2d-wrap/test.gba --drivers qt default
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: picture-captures
+          path: pixel-results/*.png
+          if-no-files-found: ignore
