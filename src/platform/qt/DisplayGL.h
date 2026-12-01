@@ -16,7 +16,7 @@
 #endif
 #endif
 
-#include <QAtomicInt>
+#include <QAtomicInteger>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QList>
@@ -65,8 +65,8 @@ protected:
 	void paintGL() override;
 
 private:
-	GLuint m_tex;
-	GLuint m_vbo;
+	QAtomicInteger<GLuint> m_tex = 0;
+	QAtomicInteger<GLuint> m_vbo = 0;
 
 	bool m_vaoDone = false;
 	std::unique_ptr<QOpenGLVertexArrayObject> m_vao;

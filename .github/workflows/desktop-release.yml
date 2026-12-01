@@ -2,11 +2,14 @@ name: Package desktop release
 on:
   push:
     branches:
-      - release/0.11.0-opacity.2
+      - release/0.11.0-opacity.3
     paths:
       - .github/workflows/desktop-release.yml
       - tools/prepare-macos-bundle.sh
       - tools/verify-macos-bundle.py
+      - tools/test-macos-picture/**
+      - src/platform/qt/DisplayGL.*
+      - src/platform/qt/main.cpp
   workflow_dispatch:
 
 permissions:
@@ -17,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: 0.11.0-opacity.2
+  RELEASE_TAG: 0.11.0-opacity.3
 
 jobs:
   macos:
@@ -113,6 +116,16 @@ jobs:
               else:
                   sys.exit(f"mGBA quit during ROM startup with status {status}")
           PYTEST
+      - name: Verify the displayed game picture at 100% and 50% window opacity
+        run: |
+          python3 tools/test-macos-picture/run-pixels.py "$RUNNER_TEMP/Release Test/mGBA.app" \
+            cinema/gba/obj/2d-wrap/test.gba --drivers default qt
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: macOS-display-diagnostics
+          path: pixel-results/*.png
+          if-no-files-found: ignore
 
   linux:
     runs-on: ubuntu-24.04
@@ -225,7 +238,7 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          This release fixes a startup failure in the previous macOS download. It includes the Brotli library required by FreeType and removes build-machine library search paths. The extracted app is tested on a separate Apple Silicon runner with access to Homebrew blocked.
+          Fixes a black game window with the default OpenGL display driver on macOS. The rendering thread and the visible window now share their OpenGL resources from startup. The macOS release test checks the displayed game pixels at 100% and 50% opacity with both the default and software display drivers.
 
           Set window opacity to 10%–100% under Settings → Audio/Video → Video and choose Apply or OK.
 

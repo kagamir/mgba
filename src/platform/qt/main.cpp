@@ -25,7 +25,7 @@
 #include <QLibraryInfo>
 #include <QTranslator>
 
-#ifdef BUILD_GLES2
+#if defined(BUILD_GLES2) || (defined(USE_SHARE_WIDGET) && defined(BUILD_GLES3))
 #include <QSurfaceFormat>
 #endif
 
@@ -102,7 +102,15 @@ int main(int argc, char* argv[]) {
 	QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::Round);
 #endif
 
-#ifdef BUILD_GLES2
+#if defined(USE_SHARE_WIDGET) && (defined(BUILD_GLES2) || defined(BUILD_GLES3))
+	// The worker and Cocoa's QOpenGLWidget must share a core-profile context group.
+	QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+	QSurfaceFormat format;
+	format.setRenderableType(QSurfaceFormat::OpenGL);
+	format.setVersion(3, 3);
+	format.setProfile(QSurfaceFormat::CoreProfile);
+	QSurfaceFormat::setDefaultFormat(format);
+#elif defined(BUILD_GLES2)
 	QSurfaceFormat format;
 	format.setVersion(3, 0);
 	QSurfaceFormat::setDefaultFormat(format);

@@ -114,7 +114,6 @@ void mGLWidget::initializeGL() {
 	m_positionLocation = m_program->attributeLocation("position");
 
 	m_vaoDone = false;
-	m_tex = 0;
 
 	m_paintDev = std::make_unique<QOpenGLPaintDevice>();
 }
@@ -144,17 +143,15 @@ void mGLWidget::reset() {
 }
 
 void mGLWidget::paintGL() {
-	if (!m_vaoDone && !finalizeVAO()) {
-		return;
-	}
-	if (!m_tex) {
+	const GLuint texture = m_tex.loadAcquire();
+	if (!texture || (!m_vaoDone && !finalizeVAO())) {
 		m_refresh.start(10);
 		return;
 	}
 	QOpenGLExtraFunctions* fn = context()->extraFunctions();
 	m_program->bind();
 	m_vao->bind();
-	fn->glBindTexture(GL_TEXTURE_2D, m_tex);
+	fn->glBindTexture(GL_TEXTURE_2D, texture);
 	fn->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 	fn->glBindTexture(GL_TEXTURE_2D, 0);
 	m_vao->release();
@@ -580,7 +577,8 @@ void PainterGL::create() {
 	m_gl = std::make_unique<QOpenGLContext>();
 	m_gl->setFormat(m_format);
 	if (m_widget) {
-		m_gl->setShareContext(m_widget->context());
+		// The widget may not have received initializeGL() yet.
+		m_gl->setShareContext(QOpenGLContext::globalShareContext());
 	}
 	m_gl->create();
 	makeCurrent();
