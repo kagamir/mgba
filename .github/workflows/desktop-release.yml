@@ -2,9 +2,11 @@ name: Package desktop release
 on:
   push:
     branches:
-      - release/0.11.0-opacity.1
+      - release/0.11.0-opacity.2
     paths:
       - .github/workflows/desktop-release.yml
+      - tools/prepare-macos-bundle.sh
+      - tools/verify-macos-bundle.py
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: 0.11.0-opacity.1
+  RELEASE_TAG: 0.11.0-opacity.2
 
 jobs:
   macos:
@@ -55,43 +57,62 @@ jobs:
           cp res/nointro.dat LICENSE "$res/"
           cp -R res/licenses res/shaders res/scripts "$res/"
           macdeployqt "$app" -always-overwrite -codesign=-
-          test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
-          lipo "$app/Contents/MacOS/mGBA" -verify_arch arm64
-          while IFS= read -r -d '' binary; do
-            if [[ $(file -b "$binary") == *Mach-O* ]]; then
-              otool -arch arm64 -L "$binary" | awk '
-                NR > 1 && $1 ~ /^\// && $1 !~ /^\/(System\/Library|usr\/lib)\// {
-                  print "External dependency:", $1 > "/dev/stderr"; bad=1
-                }
-                END {exit bad}'
-            fi
-          done < <(find "$app" -type f -print0)
-          codesign --verify --deep --strict --verbose=2 "$app"
+          bash tools/prepare-macos-bundle.sh "$app"
+          python3 tools/verify-macos-bundle.py "$app"
           mkdir -p dist
           out="dist/mGBA-${RELEASE_TAG}-macOS-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$out"
-          unpack=$(mktemp -d)
-          ditto -x -k "$out" "$unpack"
-          env -u QT_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
-            "$unpack/mGBA.app/Contents/MacOS/mGBA" --version
-          cp cinema/gba/obj/2d-wrap/test.gba "$unpack/test.gba"
-          env -u QT_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
-            python3 - "$unpack/mGBA.app/Contents/MacOS/mGBA" "$unpack/test.gba" <<'PYTEST'
-          import subprocess, sys
-          proc = subprocess.Popen(sys.argv[1:])
-          try:
-              status = proc.wait(timeout=6)
-          except subprocess.TimeoutExpired:
-              proc.terminate()
-              proc.wait(timeout=10)
-          else:
-              sys.exit(f"mGBA quit during ROM startup with exit code {status}")
-          PYTEST
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-arm64
           path: dist/*.zip
           if-no-files-found: error
+
+  test-macos:
+    needs: macos
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS-arm64
+          path: dist
+      - name: Start the extracted application without Homebrew or a Qt installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          unpack="$RUNNER_TEMP/Release Test"
+          mkdir -p "$unpack"
+          ditto -x -k "dist/mGBA-${RELEASE_TAG}-macOS-arm64.zip" "$unpack"
+          app="$unpack/mGBA.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 tools/verify-macos-bundle.py "$app"
+          cp cinema/gba/obj/2d-wrap/test.gba "$unpack/test.gba"
+          python3 - "$app/Contents/MacOS/mGBA" "$unpack/test.gba" "$RELEASE_TAG" <<'PYTEST'
+          import os
+          import subprocess
+          import sys
+
+          app, rom, tag = sys.argv[1:]
+          profile = '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))'
+          launch = ["/usr/bin/sandbox-exec", "-p", profile, app]
+          env = {k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "QT_", "QML"))}
+          env["PATH"] = "/usr/bin:/bin"
+          version = subprocess.check_output(launch + ["--version"], env=env, text=True)
+          print(version.strip(), flush=True)
+          if tag not in version:
+              sys.exit("Unexpected mGBA version")
+          with subprocess.Popen(launch + ["-C", "windowOpacity=65", rom], env=env) as proc:
+              try:
+                  status = proc.wait(timeout=8)
+              except subprocess.TimeoutExpired:
+                  proc.terminate()
+                  proc.wait(timeout=10)
+              else:
+                  sys.exit(f"mGBA quit during ROM startup with status {status}")
+          PYTEST
 
   linux:
     runs-on: ubuntu-24.04
@@ -184,7 +205,7 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "mGBA exited with code $($process.ExitCode)" }
 
   publish:
-    needs: [macos, linux, test-windows]
+    needs: [test-macos, linux, test-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -204,9 +225,11 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          This build of the kagamir/mgba fork adds a window opacity control under Settings → Audio/Video → Video. Set it from 10% to 100% and choose Apply or OK. The setting is saved across restarts.
+          This release fixes a startup failure in the previous macOS download. It includes the Brotli library required by FreeType and removes build-machine library search paths. The extracted app is tested on a separate Apple Silicon runner with access to Homebrew blocked.
 
-          - macOS on Apple Silicon: extract the ZIP and open mGBA.app. The bundle is ad-hoc signed and has no Apple notarization. This build omits FFmpeg gameplay recording.
+          Set window opacity to 10%–100% under Settings → Audio/Video → Video and choose Apply or OK.
+
+          - macOS 15 or later on Apple Silicon: extract the ZIP and open mGBA.app. The bundle is ad-hoc signed and has no Apple notarization. This build omits FFmpeg gameplay recording.
           - Windows x64: extract the ZIP and open mGBA.exe.
           - Linux x86-64: mark the AppImage executable and run it. For window opacity, use a desktop compositor that supports it.
           NOTES
