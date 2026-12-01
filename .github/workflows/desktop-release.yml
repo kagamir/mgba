@@ -1,0 +1,182 @@
+name: Package desktop release
+on:
+  push:
+    branches:
+      - release/0.11.0-opacity.1
+    paths:
+      - .github/workflows/desktop-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: 0.11.0-opacity.1
+
+jobs:
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set the build version
+        shell: bash
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG"
+          fi
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+      - uses: jurplel/install-qt-action@d325aaf2a8baeeda41ad0b5d39f84a6af9bcf005 # v4.3.0
+        with:
+          version: '6.8.3'
+          modules: 'qtmultimedia qtshadertools'
+      - name: Build and package mGBA for Apple Silicon
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -euo pipefail
+          brew install sdl3 lua libzip
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DFORCE_QT_VERSION=6 -DBUILD_QT=ON -DBUILD_STATIC=ON -DBUILD_SHARED=OFF \
+            -DBUILD_LTO=OFF -DUSE_FFMPEG=OFF -DUSE_EPOXY=OFF -DUSE_DISCORD_RPC=OFF
+          cmake --build build --target mgba-qt --parallel 3
+          test -s build/qt/mgba-zh_CN.qm
+          app=build/qt/mGBA.app
+          res="$app/Contents/Resources"
+          cp res/nointro.dat LICENSE "$res/"
+          cp -R res/licenses res/shaders res/scripts "$res/"
+          macdeployqt "$app" -always-overwrite -codesign=-
+          test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/mGBA"
+          while IFS= read -r -d '' binary; do
+            if [[ $(file -b "$binary") == *Mach-O* ]]; then
+              otool -arch arm64 -L "$binary" | awk '
+                NR > 1 && $1 ~ /^\// && $1 !~ /^\/(System\/Library|usr\/lib)\// {
+                  print "External dependency:", $1 > "/dev/stderr"; bad=1
+                }
+                END {exit bad}'
+            fi
+          done < <(find "$app" -type f -print0)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p dist
+          out="dist/mGBA-${RELEASE_TAG}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$out"
+          unpack=$(mktemp -d)
+          ditto -x -k "$out" "$unpack"
+          env -u QT_PLUGIN_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
+            "$unpack/mGBA.app/Contents/MacOS/mGBA" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-arm64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set the build version
+        shell: bash
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG"
+          fi
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+      - name: Build and test the x86-64 AppImage
+        shell: bash
+        env:
+          IMAGE: mgba/appimage@sha256:8b9ca13770c74876424267d0b2bf966d86a07c7558e2138c23f7605245bbcaed
+        run: |
+          mkdir -p build-linux dist
+          chmod a+rwx build-linux
+          docker run --rm -v "$PWD:/home/mgba/src" -e BUILD_DIR=build-linux \
+            -e MAKEFLAGS="-j$(nproc)" -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            -e CMAKE_FLAGS='-DCMAKE_BUILD_TYPE=Release -DCPACK_PACKAGE_FILE_NAME=mGBA-linux-x86_64' "$IMAGE"
+          out="dist/mGBA-${RELEASE_TAG}-linux-x86_64.AppImage"
+          cp build-linux/mGBA-linux-x86_64.appimage "$out"
+          chmod +x "$out"
+          "$out" --appimage-extract > /dev/null
+          xvfb-run -a squashfs-root/AppRun --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set the build version
+        shell: bash
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG"
+          fi
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+      - name: Build and package Windows x64
+        shell: bash
+        env:
+          IMAGE: mgba/windows@sha256:0aa031337f36526aa1791ed618509649ce6bea2d9ed60140739ae5968f894e61
+        run: |
+          mkdir -p build-win dist stage/mGBA
+          chmod a+rwx build-win
+          docker run --rm -v "$PWD:/home/mgba/src" -e BUILD_DIR=build-win \
+            -e MAKEFLAGS="-j$(nproc)" \
+            -e CMAKE_FLAGS='-DCMAKE_BUILD_TYPE=Release -DDISTBUILD=ON -DISCC=ISCC-NOTFOUND -DCPACK_PACKAGE_FILE_NAME=build' "$IMAGE"
+          docker run --rm -v "$PWD:/home/mgba/src" -w /home/mgba/src/build-win "$IMAGE" cpack -G TXZ
+          for component in base qt sdl; do tar -xJf "build-win/build-$component.tar.xz" -C stage/mGBA; done
+          test -s stage/mGBA/mGBA.exe
+          file stage/mGBA/mGBA.exe | grep -E 'PE32\+ executable.*x86-64'
+          (cd stage && zip -qr "../dist/mGBA-${RELEASE_TAG}-windows-x86_64.zip" mGBA)
+          unzip -t "dist/mGBA-${RELEASE_TAG}-windows-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish verified packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          assets=("mGBA-${RELEASE_TAG}-macOS-arm64.zip" "mGBA-${RELEASE_TAG}-windows-x86_64.zip" "mGBA-${RELEASE_TAG}-linux-x86_64.AppImage")
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          This build of the kagamir/mgba fork adds a window opacity control under Settings → Audio/Video → Video. Set it from 10% to 100% and choose Apply or OK. The setting is saved across restarts.
+
+          - macOS on Apple Silicon: extract the ZIP and open mGBA.app. The bundle is ad-hoc signed and has no Apple notarization. This build omits FFmpeg gameplay recording.
+          - Windows x64: extract the ZIP and open mGBA.exe.
+          - Linux x86-64: mark the AppImage executable and run it. For window opacity, use a desktop compositor that supports it.
+          NOTES
+          gh release create "$RELEASE_TAG" "${assets[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "mGBA $RELEASE_TAG · Window opacity" --notes-file "$RUNNER_TEMP/notes.md"
